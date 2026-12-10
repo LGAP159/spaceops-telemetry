@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08111d" />
+    <title>SpaceOps | Controle de missão</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="SpaceOps início">
+          <span class="brand-mark">S</span>
+          <span><strong>SPACEOPS</strong><small>MISSION CONTROL</small></span>
+        </a>
+        <div class="mission-id"><span class="pulse-dot"></span> DEMO-01 <span class="divider">/</span> ÓRBITA SIMULADA</div>
+        <a class="docs-link" href="/docs" target="_blank" rel="noreferrer">API docs <span aria-hidden="true">↗</span></a>
+      </header>
+
+      <main>
+        <section class="intro">
+          <div>
+            <p class="eyebrow">CENTRO DE OPERAÇÕES · TELEMETRIA AO VIVO</p>
+            <h1>Uma missão. <span>Todos os sinais.</span></h1>
+            <p class="intro-copy">Simule eventos de telemetria e acompanhe como o pipeline identifica anomalias.</p>
+          </div>
+          <div class="clock-block"><span class="eyebrow">HORÁRIO DA ESTAÇÃO</span><strong id="clock">--:--:-- UTC</strong></div>
+        </section>
+
+        <section class="status-grid" aria-label="Resumo da missão">
+          <article class="status-card"><div class="card-label">STATUS DA ESPAÇONAVE <span class="signal-icon">◉</span></div><div class="card-value"><span id="mission-status" class="status-pill neutral">CONECTANDO</span></div><div class="card-foot" id="health-detail">Verificando API e banco</div></article>
+          <article class="status-card"><div class="card-label">LEITURAS PERSISTIDAS <span>↘</span></div><div class="card-value" id="reading-count">—</div><div class="card-foot">Medições armazenadas</div></article>
+          <article class="status-card"><div class="card-label">ALERTAS ATIVOS <span class="alert-glyph">△</span></div><div class="card-value" id="alert-count">—</div><div class="card-foot">Aguardando investigação</div></article>
+          <article class="status-card"><div class="card-label">LATÊNCIA MÉDIA DA API <span>◷</span></div><div class="card-value"><span id="api-latency">—</span><small> ms</small></div><div class="card-foot">Desde que a API iniciou</div></article>
+        </section>
+
+        <section class="main-grid">
+          <article class="panel simulator-panel">
+            <div class="panel-heading"><div><p class="eyebrow">INJEÇÃO DE EVENTO</p><h2>Simulador de falhas</h2></div><span class="panel-index">01 / 03</span></div>
+            <p class="panel-copy">Escolha uma anomalia para gerar uma sequência rotulada de telemetria.</p>
+            <form id="simulator-form">
+              <label for="scenario">Cenário</label>
+              <select id="scenario" name="scenario">
+                <option value="overheating">Superaquecimento</option>
+                <option value="voltage_drop">Queda de tensão</option>
+                <option value="sensor_stuck">Sensor travado</option>
+                <option value="comm_loss">Perda de comunicação</option>
+                <option value="gradual_degradation">Degradação gradual</option>
+                <option value="normal">Telemetria nominal</option>
+              </select>
+              <div class="form-row">
+                <div><label for="sample-count">Amostras</label><input id="sample-count" type="number" min="10" max="500" value="90" /></div>
+                <div><label for="seed">Semente</label><input id="seed" type="number" value="7" /></div>
+              </div>
+              <button id="run-button" class="primary-button" type="submit"><span>▶</span> Iniciar simulação</button>
+            </form>
+            <div id="run-result" class="run-result hidden" aria-live="polite"></div>
+            <p class="fine-print">Dados sintéticos para demonstração. Limites operacionais ilustrativos.</p>
+          </article>
+
+          <article class="panel chart-panel">
+            <div class="panel-heading chart-heading"><div><p class="eyebrow">SINAIS DE BORDO</p><h2>Telemetria</h2></div><label class="metric-select"><span>MÉTRICA</span><select id="metric-select"><option value="temperature_c">Temperatura OBC</option><option value="voltage_v">Tensão PDU</option><option value="comm_signal_dbm">Sinal COMMS</option><option value="battery_soc_pct">Carga da bateria</option><option value="angular_rate_deg_s">Velocidade angular</option></select></label></div>
+            <div class="chart-meta"><span id="metric-latest">Sem dados ainda</span><span id="metric-unit">—</span></div>
+            <div class="chart-wrap"><svg id="telemetry-chart" viewBox="0 0 900 300" role="img" aria-label="Gráfico de telemetria"><text x="450" y="150" text-anchor="middle" class="chart-empty">Inicie uma simulação para ver a telemetria</text></svg></div>
+            <div class="chart-legend"><span><i class="legend-line"></i> Leitura</span><span><i class="legend-dash"></i> Limite de alerta</span><span id="chart-range">Aguardando amostras</span></div>
+          </article>
+        </section>
+
+        <section class="lower-grid">
+          <article class="panel alerts-panel">
+            <div class="panel-heading"><div><p class="eyebrow">EVENTOS DETECTADOS</p><h2>Linha do tempo de alertas</h2></div><span id="alert-total-label" class="count-label">0 eventos</span></div>
+            <div class="table-scroll"><table><thead><tr><th>SEVERIDADE</th><th>COMPONENTE / MÉTRICA</th><th>DETALHE</th><th>ESTADO</th></tr></thead><tbody id="alerts-body"><tr><td class="empty-cell" colspan="4">Nenhum alerta registrado. Execute uma simulação para começar.</td></tr></tbody></table></div>
+          </article>
+          <article class="panel components-panel">
+            <div class="panel-heading"><div><p class="eyebrow">SUBSISTEMAS</p><h2>Saúde dos componentes</h2></div><span class="panel-index">02 / 03</span></div>
+            <div id="components-list" class="components-list"><div class="empty-state">Aguardando primeira telemetria…</div></div>
+          </article>
+        </section>
+
+        <section id="score-panel" class="panel score-panel hidden" aria-live="polite">
+          <div class="panel-heading"><div><p class="eyebrow">RESULTADO DO EXPERIMENTO</p><h2>Desempenho da detecção</h2></div><span class="panel-index">03 / 03</span></div>
+          <div id="score-content" class="score-grid"></div>
+          <p class="score-note">Os indicadores comparam as detecções com os rótulos conhecidos do simulador. Eles não representam desempenho em telemetria real.</p>
+        </section>
+
+        <footer><span>SPACEOPS TELEMETRY PIPELINE <b>·</b> MVP DE PESQUISA</span><span>REGRAS + MAD <b>·</b> POSTGRESQL / SQLITE</span></footer>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

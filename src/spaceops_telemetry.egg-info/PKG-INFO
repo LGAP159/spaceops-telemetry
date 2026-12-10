@@ -1,0 +1,121 @@
+Metadata-Version: 2.4
+Name: spaceops-telemetry
+Version: 0.1.0
+Summary: Pipeline demonstrativo de telemetria e detecção de anomalias para uma espaçonave simulada.
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: fastapi<1.0,>=0.115
+Requires-Dist: pydantic<3.0,>=2.8
+Requires-Dist: uvicorn[standard]<1.0,>=0.30
+Requires-Dist: sqlalchemy<3.0,>=2.0
+Provides-Extra: dev
+Requires-Dist: pytest<9.0,>=8.0; extra == "dev"
+Requires-Dist: httpx<1.0,>=0.27; extra == "dev"
+Provides-Extra: experiments
+Requires-Dist: pandas<3.0,>=2.2; extra == "experiments"
+Requires-Dist: scikit-learn<2.0,>=1.5; extra == "experiments"
+Provides-Extra: postgres
+Requires-Dist: psycopg[binary]<4.0,>=3.2; extra == "postgres"
+
+# SpaceOps — pipeline de telemetria e detecção de anomalias
+
+SpaceOps é um projeto demonstrativo de monitoramento de uma espaçonave simulada. Ele gera telemetria com falhas controladas, ingere e persiste as medições, detecta anomalias e apresenta os resultados em um painel de controle.
+
+> Os dados e limites operacionais são sintéticos. Este projeto não controla uma espaçonave nem representa limites aprovados para uma missão real.
+
+## Demonstração rápida no Windows
+
+Requer Python 3.11 ou superior. No VS Code, abra a pasta `spaceops-telemetry`, abra um terminal e execute:
+
+```powershell
+./scripts/start-demo.cmd
+```
+
+Na primeira execução, o script cria `.venv` e instala as dependências. A aplicação usa SQLite local, então Docker não é necessário. Abra <http://localhost:8000> para o painel ou <http://localhost:8000/docs> para a documentação da API. O botão **Iniciar simulação** gera um cenário e atualiza gráficos, alertas, estado dos componentes e indicadores da execução.
+
+Para parar, pressione `Ctrl+C` no terminal. Para iniciar manualmente após a configuração inicial:
+
+```powershell
+./.venv/Scripts/python.exe -m uvicorn spaceops.api:app --app-dir src --reload
+```
+
+## Execução com PostgreSQL
+
+Para demonstrar a implantação com PostgreSQL, instale e inicie o Docker Desktop e rode:
+
+```powershell
+docker compose up --build
+```
+
+O painel e a API ficam nos mesmos endereços. O Compose mantém os dados do banco em um volume persistente.
+
+## Cenários e demonstração
+
+O painel permite gerar `overheating`, `voltage_drop`, `sensor_stuck`, `comm_loss`, `gradual_degradation` e telemetria `normal`. Cada execução mostra precisão, recall, F1, falsos alarmes e latência até a primeira amostra de falha detectada. Os rótulos são conhecidos porque a falha foi injetada pelo simulador.
+
+Para gerar a falha via PowerShell:
+
+```powershell
+$body = @{ scenario = "comm_loss"; count = 90; seed = 7 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/simulator/run -ContentType "application/json" -Body $body
+```
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    Sim[Simulador com falhas rotuladas] --> API[FastAPI: validação e ingestão]
+    API --> Detect[Limites + MAD + sensor travado]
+    API --> DB[(SQLite local / PostgreSQL)]
+    Detect --> Alerts[Histórico e estado de alertas]
+    DB --> UI[Painel de missão]
+    Alerts --> UI
+    API --> Metrics[/Métricas JSON e Prometheus/]
+    Bench[Benchmark offline] --> Compare[Limites vs regras/MAD vs Isolation Forest]
+```
+
+O detector online usa limites ilustrativos, desvio robusto pela mediana (MAD) e repetição em cinco leituras para sinalizar sensor travado. O benchmark offline compara esse comportamento com limites simples e Isolation Forest treinado somente com cenários nominais. O modelo experimental não faz parte do caminho da API.
+
+## Experimentos reproduzíveis
+
+Instale as dependências opcionais e execute os mesmos seis cenários com várias sementes:
+
+```powershell
+./.venv/Scripts/python.exe -m pip install -e ".[experiments]"
+./.venv/Scripts/python.exe -m experiments.benchmark --seeds 7 13 29 --count 90
+```
+
+O script grava `reports/benchmark_results.csv` e imprime um resumo por cenário e detector. Compare precision/recall/F1, taxa de falsos positivos e episódios falsos por hora de fluxo; latência é medida desde o início da falha até a primeira amostra rotulada como falha que o método identificou. Um episódio agrupa falsos positivos consecutivos na mesma métrica. Isolation Forest é treinado com sequências nominais de sementes separadas das sementes de avaliação. Mesmo assim, os dados são sintéticos e os resultados não provam desempenho em telemetria real.
+
+## API e observabilidade
+
+- `GET /`: painel de controle.
+- `POST /telemetry`: valida e persiste um lote de até 2.000 leituras.
+- `GET /telemetry`: consulta por período, subsistema e componente.
+- `GET /alerts`: histórico filtrável por estado e severidade.
+- `GET /components`: últimas medições e estado agregado dos componentes.
+- `POST /simulator/run`: executa uma simulação e retorna os indicadores.
+- `GET /health`: verifica a conexão com o banco; retorna 503 quando indisponível.
+- `GET /metrics`: contadores JSON de latência, erros, ingestão, duplicatas, valores ausentes e alertas.
+- `GET /metrics/prometheus`: métricas em formato de exposição Prometheus.
+
+Leituras repetidas com a mesma espaçonave, subsistema, componente, métrica e timestamp são ignoradas. Valores ausentes são preservados como `null` e não geram alerta nem resolvem um alerta existente. Leituras atrasadas são processadas por timestamp de evento, sem contaminar o histórico com medições futuras. Cada requisição de ingestão é transacional; falhas de persistência retornam HTTP 503.
+
+## Testes e CI
+
+```powershell
+./.venv/Scripts/python.exe -m pip install -e ".[dev]"
+./.venv/Scripts/python.exe -m pytest
+```
+
+Os testes cobrem regras de detecção, reprodutibilidade do simulador, duplicatas, valores ausentes, timestamps atrasados, API/painel, métricas Prometheus e indisponibilidade do banco. GitHub Actions executa a suíte em pushes e pull requests.
+
+## Estrutura
+
+```text
+src/spaceops/        API, persistência, detector, simulador e painel
+experiments/         benchmark offline e relatório CSV gerado
+tests/               testes unitários e de integração
+scripts/             inicializador local de um comando para Windows
+docker-compose.yml   API e PostgreSQL
+```
