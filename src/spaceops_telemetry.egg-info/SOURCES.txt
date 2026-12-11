@@ -4,7 +4,10 @@ src/spaceops/__init__.py
 src/spaceops/api.py
 src/spaceops/database.py
 src/spaceops/detection.py
+src/spaceops/dynamics.py
+src/spaceops/maintenance.py
 src/spaceops/models.py
+src/spaceops/operational_limits.toml
 src/spaceops/schemas.py
 src/spaceops/simulator.py
 src/spaceops/static/app.js

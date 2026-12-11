@@ -1,24 +1,28 @@
 import logging
 import os
+import hmac
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import desc, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from spaceops.database import get_session, initialize_database
-from spaceops.detection import detect, record_finding, resolve_component_alerts
-from spaceops.models import Alert, TelemetryReading
+from spaceops.detection import detect, get_operational_limits, get_operational_limits_document, record_finding, resolve_component_alerts
+from spaceops.models import Alert, SimulationRun, TelemetryReading
 from spaceops.schemas import (
     AlertOutput,
     ReadingOutput,
     SimulationRequest,
     SimulationResponse,
+    SimulationReplayOutput,
+    SimulationRunOutput,
     TelemetryBatch,
 )
 from spaceops.simulator import generate_readings
@@ -28,6 +32,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("spaceops")
 app = FastAPI(title="SpaceOps Telemetry", version="0.1.0", description="Ingestão e detecção de anomalias em telemetria simulada.")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+API_KEY = os.getenv("SPACEOPS_API_KEY", "").strip()
 request_count = 0
 request_seconds = 0.0
 request_latency_max = 0.0
@@ -56,6 +61,13 @@ async def observe_requests(request: Request, call_next):
     started = perf_counter()
     status_code = 500
     try:
+        public_paths = {"/", "/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"}
+        is_static_asset = request.url.path.startswith("/assets/")
+        if API_KEY and request.url.path not in public_paths and not is_static_asset:
+            provided_key = request.headers.get("X-API-Key", "")
+            if not hmac.compare_digest(provided_key, API_KEY):
+                status_code = 401
+                return JSONResponse(status_code=401, content={"detail": "Chave de API ausente ou inválida."})
         response = await call_next(request)
         status_code = response.status_code
         return response
@@ -107,7 +119,7 @@ def ingest_batch(session: Session, batch: TelemetryBatch) -> tuple[list[Telemetr
         elif item.value is not None:
             resolve_component_alerts(session, reading)
         predicted = finding is not None
-        truth = item.is_injected_fault
+        truth = item.is_anomaly if item.is_anomaly is not None else item.is_injected_fault
         if truth and predicted:
             confusion["true_positives"] += 1
         elif truth:
@@ -232,6 +244,7 @@ def query_telemetry(
 def query_alerts(
     status: str | None = Query(default=None, pattern="^(active|resolved)$"),
     severity: str | None = Query(default=None, pattern="^(warning|critical)$"),
+    correlation_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=1000),
     session: Session = Depends(get_session),
 ):
@@ -240,6 +253,8 @@ def query_alerts(
         statement = statement.where(Alert.status == status)
     if severity:
         statement = statement.where(Alert.severity == severity)
+    if correlation_id:
+        statement = statement.where(Alert.correlation_id == correlation_id)
     return session.scalars(statement.order_by(desc(Alert.last_seen), desc(Alert.id)).limit(limit)).all()
 
 
@@ -265,14 +280,77 @@ def scenarios():
     return {
         "scenarios": ["normal", "overheating", "voltage_drop", "sensor_stuck", "comm_loss", "gradual_degradation"],
         "note": "Limites e sinais são sintéticos e servem apenas para demonstração.",
+        "operating_modes": ["nominal", "safe_mode", "high_power"],
     }
+
+
+@app.get("/operational-limits")
+def operational_limits(operating_mode: str = Query(default="nominal", min_length=1, max_length=80)):
+    document = get_operational_limits_document()
+    limits = {}
+    metric_components = {
+        "temperature_c": ("THERMAL", "OBC"),
+        "voltage_v": ("EPS", "PDU"),
+        "battery_soc_pct": ("EPS", "BATTERY"),
+        "angular_rate_deg_s": ("ADCS", "IMU"),
+        "comm_signal_dbm": ("COMMS", "RADIO"),
+    }
+    for metric, (subsystem, component) in metric_components.items():
+        lower, upper = get_operational_limits(subsystem, component, operating_mode, metric)
+        limits[metric] = {"lower": lower, "upper": upper, "unit": document["defaults"].get(metric, {}).get("unit")}
+    return {"operating_mode": operating_mode, "limits": limits}
+
+
+@app.get("/simulations", response_model=list[SimulationRunOutput])
+def list_simulations(
+    limit: int = Query(default=20, ge=1, le=100),
+    session: Session = Depends(get_session),
+):
+    return session.scalars(
+        select(SimulationRun).order_by(desc(SimulationRun.finished_at)).limit(limit)
+    ).all()
+
+
+@app.get("/simulations/{run_id}/replay", response_model=SimulationReplayOutput)
+def replay_simulation(run_id: str, session: Session = Depends(get_session)):
+    run = session.get(SimulationRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Execução de simulação não encontrada.")
+    readings = session.scalars(
+        select(TelemetryReading)
+        .where(TelemetryReading.simulation_run_id == run_id)
+        .order_by(TelemetryReading.timestamp, TelemetryReading.id)
+    ).all()
+    alerts = session.scalars(
+        select(Alert)
+        .where(Alert.simulation_run_id == run_id)
+        .order_by(Alert.first_seen, Alert.id)
+    ).all()
+    return {"run": run, "readings": readings, "alerts": alerts}
 
 
 @app.post("/simulator/run", response_model=SimulationResponse)
 def run_simulation(request: SimulationRequest, session: Session = Depends(get_session)):
-    generated = generate_readings(request.scenario, request.count, request.seed)
+    generated = generate_readings(request.scenario, request.count, request.seed, request.operating_mode)
+    run_id = str(uuid4())
+    generated = [reading.model_copy(update={"simulation_run_id": run_id}) for reading in generated]
+    fault_started_at = next((reading.timestamp for reading in generated if reading.is_injected_fault), None)
     batch = TelemetryBatch(readings=generated)
     try:
+        run = SimulationRun(
+            run_id=run_id,
+            scenario=request.scenario,
+            operating_mode=request.operating_mode,
+            data_origin="synthetic",
+            seed=request.seed,
+            sample_count=request.count,
+            readings_generated=len(generated),
+            started_at=generated[0].timestamp,
+            fault_started_at=fault_started_at,
+            finished_at=generated[-1].timestamp,
+        )
+        session.add(run)
+        session.flush()
         _, alerts_opened, first_alert_at, confusion, first_fault_alert_at = ingest_batch(session, batch)
         tp = confusion["true_positives"]
         fp = confusion["false_positives"]
@@ -286,9 +364,24 @@ def run_simulation(request: SimulationRequest, session: Session = Depends(get_se
             else (2 * precision * recall / (precision + recall) if precision + recall else 0.0)
         )
         false_alarm_rate = fp / (fp + tn) if fp + tn else None
-        fault_started_at = next((reading.timestamp for reading in generated if reading.is_injected_fault), None)
+        run.true_positives = tp
+        run.false_positives = fp
+        run.true_negatives = tn
+        run.false_negatives = fn
+        run.precision = precision
+        run.recall = recall
+        run.f1 = f1
+        run.false_alarm_rate = false_alarm_rate
+        run.detection_latency_seconds = (
+            (first_fault_alert_at - fault_started_at).total_seconds()
+            if first_fault_alert_at is not None and fault_started_at is not None
+            else None
+        )
+        session.commit()
         return SimulationResponse(
+            run_id=run_id,
             scenario=request.scenario,
+            operating_mode=request.operating_mode,
             readings_generated=len(generated),
             alerts_opened_or_updated=alerts_opened,
             **confusion,
@@ -298,9 +391,7 @@ def run_simulation(request: SimulationRequest, session: Session = Depends(get_se
             false_alarm_rate=false_alarm_rate,
             first_alert_at=first_alert_at,
             fault_started_at=fault_started_at,
-            detection_latency_seconds=(first_fault_alert_at - fault_started_at).total_seconds()
-            if first_fault_alert_at is not None and fault_started_at is not None
-            else None,
+            detection_latency_seconds=run.detection_latency_seconds,
         )
     except SQLAlchemyError as exc:
         session.rollback()

@@ -49,6 +49,12 @@
                 <option value="gradual_degradation">Degradação gradual</option>
                 <option value="normal">Telemetria nominal</option>
               </select>
+              <label class="mode-field" for="operating-mode">Modo operacional</label>
+              <select id="operating-mode" name="operating_mode">
+                <option value="nominal">Nominal</option>
+                <option value="safe_mode">Modo seguro</option>
+                <option value="high_power">Alta potência</option>
+              </select>
               <div class="form-row">
                 <div><label for="sample-count">Amostras</label><input id="sample-count" type="number" min="10" max="500" value="90" /></div>
                 <div><label for="seed">Semente</label><input id="seed" type="number" value="7" /></div>
@@ -76,6 +82,54 @@
             <div class="panel-heading"><div><p class="eyebrow">SUBSISTEMAS</p><h2>Saúde dos componentes</h2></div><span class="panel-index">02 / 03</span></div>
             <div id="components-list" class="components-list"><div class="empty-state">Aguardando primeira telemetria…</div></div>
           </article>
+        </section>
+
+        <section class="panel replay-panel">
+          <div class="panel-heading replay-heading">
+            <div><p class="eyebrow">INVESTIGAÇÃO DE EVENTO</p><h2>Replay de incidente</h2></div>
+            <div class="replay-run-picker"><label for="replay-select">EXECUÇÃO</label><select id="replay-select"><option value="">Nenhuma simulação salva</option></select><button id="load-replay" class="secondary-button" type="button">Carregar</button></div>
+          </div>
+          <div class="replay-layout">
+            <div id="satellite-stage" class="satellite-stage" role="img" aria-label="Modelo 3D ilustrativo da espaçonave. Arraste para girar.">
+              <div class="stage-stars"></div>
+              <div id="satellite-model" class="satellite-model">
+                <div class="satellite-inner">
+                  <div class="solar-wing solar-left"><span>ARRAY A</span></div>
+                  <div class="solar-wing solar-right"><span>ARRAY B</span></div>
+                  <div class="antenna"><i></i><b></b></div>
+                  <div class="satellite-core">
+                    <div class="cube-face cube-front">
+                      <div class="module-grid">
+                        <div class="sat-module" data-component="OBC"><span class="module-code">OBC</span><strong>Computador</strong><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
+                        <div class="sat-module" data-component="PDU"><span class="module-code">PDU</span><strong>Energia</strong><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
+                        <div class="sat-module" data-component="BATTERY"><span class="module-code">BAT</span><strong>Bateria</strong><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
+                        <div class="sat-module" data-component="IMU"><span class="module-code">IMU</span><strong>Orientação</strong><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
+                        <div class="sat-module module-radio" data-component="RADIO"><span class="module-code">COM</span><strong>Rádio</strong><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
+                      </div>
+                    </div>
+                    <div class="cube-face cube-back"></div><div class="cube-face cube-left"></div><div class="cube-face cube-right"></div><div class="cube-face cube-top"></div><div class="cube-face cube-bottom"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="stage-caption"><span class="stage-led"></span> MODELO DIDÁTICO · ARRASTE PARA GIRAR</div>
+            </div>
+            <div class="replay-summary">
+              <p class="eyebrow">ESTADO NO INSTANTE SELECIONADO</p>
+              <h3 id="replay-scenario">Carregue uma simulação</h3>
+              <div id="replay-event-state" class="event-state neutral">A linha do tempo aparecerá aqui</div>
+              <p id="replay-event-detail" class="replay-event-detail">O modelo destaca os componentes afetados enquanto o gráfico acompanha o mesmo instante.</p>
+              <div class="replay-readout"><span>INSTANTE</span><strong id="replay-time">—</strong></div>
+              <div class="replay-readout"><span>LEITURAS NESTE PASSO</span><strong id="replay-reading-count">—</strong></div>
+              <div class="replay-readout"><span>ORIGEM DOS DADOS</span><strong id="replay-origin">—</strong></div>
+            </div>
+          </div>
+          <div class="replay-controls">
+            <button id="replay-play" class="play-button" type="button" disabled aria-label="Reproduzir replay">▶</button>
+            <label class="timeline-control" for="replay-slider"><span>LINHA DO TEMPO</span><input id="replay-slider" type="range" min="0" max="0" value="0" disabled /></label>
+            <label class="speed-control" for="replay-speed"><span>VELOCIDADE</span><select id="replay-speed" disabled><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option></select></label>
+            <span id="replay-progress" class="replay-progress">0 / 0</span>
+          </div>
+          <p class="replay-note">A reprodução usa os timestamps e alertas armazenados da execução; a animação ilustra o estado dos subsistemas e não simula dinâmica orbital real.</p>
         </section>
 
         <section id="score-panel" class="panel score-panel hidden" aria-live="polite">

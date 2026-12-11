@@ -15,7 +15,13 @@ class ReadingInput(BaseModel):
     value: float | None = None
     unit: str = Field(min_length=1, max_length=32)
     is_injected_fault: bool = False
+    is_anomaly: bool | None = None
     scenario: str | None = Field(default=None, max_length=80)
+    simulation_run_id: str | None = Field(default=None, max_length=36)
+    operating_mode: str = Field(default="nominal", min_length=1, max_length=80)
+    data_origin: Literal["synthetic", "public_dataset", "operational", "unknown"] = "unknown"
+    source_dataset: str | None = Field(default=None, max_length=100)
+    source_channel: str | None = Field(default=None, max_length=80)
 
     @field_validator("timestamp")
     @classmethod
@@ -26,7 +32,8 @@ class ReadingInput(BaseModel):
 
 
 class TelemetryBatch(BaseModel):
-    readings: list[ReadingInput] = Field(min_length=1, max_length=2000)
+    # A 500-step simulation emits five subsystem measurements per step.
+    readings: list[ReadingInput] = Field(min_length=1, max_length=2500)
 
 
 class ReadingOutput(ReadingInput):
@@ -53,6 +60,14 @@ class AlertOutput(BaseModel):
     message: str
     status: str
     occurrences: int
+    simulation_run_id: str | None
+    operating_mode: str
+    data_origin: str
+    source_dataset: str | None
+    source_channel: str | None
+    correlation_id: str | None
+    resolved_at: datetime | None
+    resolution_reason: str | None
 
 
 class SimulationRequest(BaseModel):
@@ -66,10 +81,13 @@ class SimulationRequest(BaseModel):
     ] = "overheating"
     count: int = Field(default=60, ge=10, le=500)
     seed: int = 7
+    operating_mode: Literal["nominal", "safe_mode", "high_power"] = "nominal"
 
 
 class SimulationResponse(BaseModel):
+    run_id: str
     scenario: str
+    operating_mode: str
     readings_generated: int
     alerts_opened_or_updated: int
     true_positives: int
@@ -83,3 +101,34 @@ class SimulationResponse(BaseModel):
     first_alert_at: datetime | None
     fault_started_at: datetime | None
     detection_latency_seconds: float | None
+
+
+class SimulationRunOutput(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    run_id: str
+    scenario: str
+    operating_mode: str
+    data_origin: str
+    source_dataset: str | None
+    seed: int
+    sample_count: int
+    readings_generated: int
+    started_at: datetime
+    fault_started_at: datetime | None
+    finished_at: datetime
+    true_positives: int
+    false_positives: int
+    true_negatives: int
+    false_negatives: int
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    false_alarm_rate: float | None
+    detection_latency_seconds: float | None
+
+
+class SimulationReplayOutput(BaseModel):
+    run: SimulationRunOutput
+    readings: list[ReadingOutput]
+    alerts: list[AlertOutput]

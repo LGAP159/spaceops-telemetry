@@ -22,7 +22,7 @@ Na primeira execução, o script cria o ambiente virtual `.venv` e instala as de
 - Documentação interativa da API: <http://localhost:8000/docs>
 - Métricas Prometheus: <http://localhost:8000/metrics/prometheus>
 
-No painel, selecione um cenário — por exemplo, **Superaquecimento** — e clique em **Iniciar simulação**. O gráfico, os alertas e o estado dos componentes são atualizados, e o painel apresenta métricas da execução.
+No painel, selecione um cenário — por exemplo, **Superaquecimento** — e clique em **Iniciar simulação**. O gráfico, os alertas e o estado dos componentes são atualizados, e o painel apresenta métricas da execução. A execução também fica salva para você pausar e reproduzir o incidente na linha do tempo.
 
 Para parar o servidor, pressione `Ctrl+C` no terminal.
 
@@ -49,32 +49,43 @@ Sem `DATABASE_URL`, o projeto usa SQLite local.
 
 ## O que o projeto demonstra
 
-- **Geração de telemetria:** temperatura, tensão, bateria, velocidade angular e sinal de comunicação com ruído reproduzível por semente.
+- **Geração de telemetria:** modelo híbrido que integra uma dinâmica térmica simplificada e estado da bateria, varia carga de trabalho e exposição solar, acrescenta ruído reproduzível e injeta falhas controladas.
 - **Injeção de falhas:** superaquecimento, queda de tensão, sensor travado, perda de comunicação e degradação gradual, além de um cenário nominal.
 - **Pipeline de ingestão:** validação com Pydantic, persistência com SQLAlchemy e consultas por período e subsistema.
-- **Detecção explicável:** limites operacionais, desvio estatístico pela mediana e detecção de sensor travado.
+- **Detecção explicável:** limites por componente e modo operacional, sensor travado, mediana/MAD, EWMA e CUSUM.
 - **Investigação:** painel com séries temporais, estado dos componentes, alertas e resultados de cada simulação.
+- **Replay de incidente:** histórico selecionável por execução, reprodução quadro a quadro, gráfico sincronizado e CubeSat didático em 3D que pode ser girado com o mouse. Os módulos mudam de estado conforme a falha é injetada e detectada.
 - **Resiliência:** tratamento de leituras duplicadas, valores ausentes, timestamps atrasados e indisponibilidade do banco.
 - **Observabilidade:** latência, erros, contadores de ingestão e alertas em JSON e no formato Prometheus.
-- **Experimentos:** comparação offline entre limites, regras estatísticas e Isolation Forest.
+- **Experimentos:** comparação com treino, calibração e teste separados, 30 sementes de teste, ICs bootstrap e comparação pareada; adaptador opcional para SMAP/MSL.
+- **Rastreabilidade:** cada leitura registra origem (`synthetic`, `public_dataset`, `operational` ou `unknown`), modo e, quando aplicável, dataset/canal de origem.
+- **Ciclo de alertas:** episódios têm severidade, ID de correlação, contagem de ocorrências, resolução e motivo de encerramento.
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
     Sim[Simulador rotulado] --> API[FastAPI: validação e ingestão]
-    API --> Rules[Limites + MAD + sensor travado]
+    API --> Rules[Limites por modo + MAD + EWMA/CUSUM]
     API --> DB[(SQLite local ou PostgreSQL)]
     Rules --> Alerts[Histórico de alertas]
     DB --> Panel[Painel de missão]
     Alerts --> Panel
     API --> Metrics[Métricas JSON / Prometheus]
-    Bench[Benchmark offline] --> Compare[Limites vs regras vs Isolation Forest]
+    Bench[Benchmark offline] --> Compare[Hard limits vs MAD vs EWMA/CUSUM vs Isolation Forest]
 ```
 
-O detector online usa as faixas ilustrativas em `src/spaceops/detection.py`. Também sinaliza uma métrica que repete o mesmo valor em cinco leituras consecutivas e desvios superiores a seis MADs quando há histórico suficiente. Alertas são agrupados enquanto ativos e resolvidos quando uma leitura válida indica recuperação.
+O gerador separa a evolução de um estado nominal da aplicação das falhas em `src/spaceops/dynamics.py` e `src/spaceops/simulator.py`. A dinâmica térmica usa a forma simplificada `C·dT/dt = Q_in − Q_out`; bateria, carga elétrica e exposição solar também evoluem ao longo dos passos. É um modelo didático, sem calibração ou validação para voo.
 
-Isolation Forest é experimental e roda apenas no benchmark offline. Ele é treinado com sequências nominais; não faz parte do caminho da API.
+Os envelopes editáveis ficam em `src/spaceops/operational_limits.toml`, com valores padrão e sobreposições por subsistema, componente e modo (`nominal`, `safe_mode`, `high_power`). Edite o arquivo e reinicie a API para carregar novos valores. O painel consulta a configuração ativa para desenhar o limite correto. Esses limites são exemplos didáticos, não envelopes aprovados para missão.
+
+O detector sequencial estima a linha de base com as primeiras dez observações do histórico disponível. EWMA suaviza desvios persistentes; CUSUM acumula pequenos desvios em ambas as direções. Limites operacionais e sensor travado têm prioridade; MAD continua como referência robusta. Isolation Forest permanece fora do caminho online.
+
+## Replay de incidente
+
+Cada execução do simulador recebe um `run_id` e esse identificador é gravado junto com suas leituras e alertas. O painel agrupa as medições pelos timestamps, permite escolher a velocidade, pausar e arrastar a linha do tempo; o cursor do gráfico e os estados dos módulos acompanham o instante selecionado. As execuções ficam disponíveis depois de reiniciar a aplicação.
+
+O modelo da espaçonave é uma ilustração didática em CSS 3D, sem dependência gráfica adicional. Amarelo indica falha injetada que ainda não foi sinalizada; vermelho representa um alerta do detector; verde representa estado nominal. A visualização não representa geometria, atitude nem dinâmica orbital reais.
 
 ## Cenários e indicadores
 
@@ -91,34 +102,53 @@ As simulações incluem rótulos conhecidos, pois o próprio gerador injeta a fa
 
 ## Benchmark reproduzível
 
-O benchmark compara três métodos nos mesmos cenários:
+O benchmark sintético compara quatro métodos nos mesmos cenários:
 
 1. `hard_limits`: limites operacionais;
 2. `robust_rules_mad`: limites, MAD e sensor travado;
-3. `isolation_forest`: modelo treinado apenas em telemetria nominal.
+3. `ewma_cusum`: regras robustas mais gráficos de controle sequenciais;
+4. `isolation_forest`: modelo ajustado com telemetria nominal.
 
 Depois de iniciar o ambiente local, instale os extras e execute:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[experiments]"
-.\.venv\Scripts\python.exe -m experiments.benchmark --seeds 7 13 29 --count 90
+.\.venv\Scripts\python.exe -m experiments.benchmark --count 90
 ```
 
-O resumo é exibido no terminal e os resultados por cenário, método e semente são gravados em `reports/benchmark_results.csv`. As métricas incluem precision, recall, F1, taxa de falsos positivos, episódios falsos por hora de fluxo e latência de detecção. Um episódio agrupa falsos positivos consecutivos na mesma métrica.
+Por padrão, o experimento usa sementes disjuntas: 20 para treino nominal, 10 para calibração nominal e 30 para teste. O limiar do Isolation Forest é calibrado no conjunto de validação para um orçamento declarado de 1% de falsos alarmes; `contamination="auto"` evita esconder uma taxa presumida dentro do treinamento. Você pode ajustar essas listas e o orçamento pelos argumentos `--training-seeds`, `--validation-seeds`, `--seeds` e `--validation-false-alarm-budget`.
 
-Os resultados são sintéticos e dependem dos limites e parâmetros escolhidos. Eles servem para comparar métodos neste simulador, não para afirmar desempenho em dados de missão.
+São gerados `reports/benchmark_results.csv` (cada execução), `reports/benchmark_summary.csv` (médias e IC bootstrap de 95%) e `reports/benchmark_f1_comparisons.csv` (diferenças de F1 pareadas entre todos os pares de métodos, por cenário). Um IC que exclui zero é um sinal descritivo de diferença neste experimento, não uma prova universal de superioridade; não há correção de múltiplas comparações. Métricas incluem precision, recall, F1, taxa e episódios falsos por hora de fluxo e latência.
+
+Os resultados deste comando continuam sintéticos e dependem do modelo e dos parâmetros escolhidos. Use o benchmark de dados públicos abaixo para uma avaliação independente.
+
+### Benchmark público NASA SMAP/MSL
+
+O adaptador lê o formato Telemanom: arquivos `.npy` separados em `train/` e `test/`, primeiro recurso como telemetria e intervalos inclusivos de anomalia em `labeled_anomalies.csv`. O repositório original descreve os dados como anonimizados e com valores escalados; por isso o adaptador cria timestamps relativos a 1 Hz, apenas para manter a ordem temporal, e não inventa unidades físicas.
+
+Obtenha os dados conforme as instruções do [repositório Telemanom](https://github.com/khundman/telemanom) — o download do pacote de arrays pode requerer uma conta/chave Kaggle — e execute:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[experiments]"
+.\.venv\Scripts\python.exe -m experiments.benchmark_telemanom --data-root ..\telemanom --channel S-1
+```
+
+O treino e a calibração usam trechos cronológicos separados do split oficial de treino; o split oficial de teste e seus rótulos são reservados para avaliação. O resultado inclui métricas por ponto, recall por evento e taxa de falsos alarmes. Os arquivos do dataset não são copiados para este repositório. SMAP/MSL serve como validação externa de algoritmos, mas não replica os subsistemas do CubeSat sintético.
 
 ## API
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
 | `GET` | `/` | Painel de controle |
-| `POST` | `/telemetry` | Valida e persiste um lote de até 2.000 medições |
+| `POST` | `/telemetry` | Valida e persiste um lote de até 2.500 medições |
 | `GET` | `/telemetry` | Consulta por período, subsistema e componente |
-| `GET` | `/alerts` | Consulta alertas por estado e severidade |
+| `GET` | `/alerts` | Consulta alertas por estado, severidade e ID de correlação |
 | `GET` | `/components` | Últimas medições e estado agregado dos componentes |
 | `GET` | `/simulator/scenarios` | Lista cenários disponíveis |
+| `GET` | `/operational-limits?operating_mode=nominal` | Retorna limites efetivos configurados para o modo |
 | `POST` | `/simulator/run` | Gera telemetria e executa uma simulação |
+| `GET` | `/simulations` | Lista as execuções salvas |
+| `GET` | `/simulations/{run_id}/replay` | Retorna leituras, alertas e indicadores de uma execução |
 | `GET` | `/health` | Verifica a conexão com o banco |
 | `GET` | `/metrics` | Métricas da aplicação em JSON |
 | `GET` | `/metrics/prometheus` | Métricas no formato Prometheus |
@@ -133,7 +163,28 @@ Invoke-RestMethod -Method Post `
   -Body $body
 ```
 
-Uma leitura precisa de timestamp com fuso horário, identificação da espaçonave, subsistema, componente, métrica, valor e unidade. Valores ausentes são guardados como `null`; eles não geram alertas nem resolvem alertas ativos. Leituras duplicadas com a mesma identidade e timestamp são ignoradas. Leituras atrasadas são avaliadas pelo timestamp do evento e não usam medições futuras como histórico.
+Uma leitura precisa de timestamp com fuso horário, identificação da espaçonave, subsistema, componente, métrica, valor e unidade. O campo `data_origin` identifica telemetria sintética, dataset público, operacional ou desconhecida; leituras API sem origem explícita ficam como `unknown`. Valores ausentes são guardados como `null`; eles não geram alertas nem resolvem alertas ativos. Leituras duplicadas com a mesma identidade e timestamp são ignoradas. Leituras atrasadas são avaliadas pelo timestamp do evento e não usam medições futuras como histórico. Na primeira inicialização após atualizar de uma versão anterior, novas colunas são adicionadas sem apagar as leituras antigas; sua origem histórica é marcada como desconhecida.
+
+### Chave de API para execução em rede
+
+Por padrão, o modo local não exige chave. Antes de expor o serviço em rede, configure uma chave no ambiente PowerShell antes de iniciar a aplicação:
+
+```powershell
+$env:SPACEOPS_API_KEY = "substitua-por-um-segredo-longo"
+.\scripts\start-demo.cmd
+```
+
+O middleware protege as rotas da API com `X-API-Key`; o painel pede a chave uma vez e a mantém somente na sessão atual do navegador. O Compose repassa a mesma variável ao container. Esta chave compartilhada é uma proteção básica; para implantação real, use TLS, gestão de segredos, identidades por usuário e controle de acesso adequado.
+
+### Retenção e crescimento
+
+Há índices para consultas temporais, subsistema, componente/métrica, execução e contexto do detector. O banco não apaga dados automaticamente. Para estimar o que está elegível após 90 dias, use o dry-run:
+
+```powershell
+.\.venv\Scripts\python.exe -m spaceops.maintenance --older-than-days 90
+```
+
+Somente após revisar a contagem, acrescente `--apply` para apagar medições operacionais antigas, alertas resolvidos antigos e execuções antigas sem alertas ativos. Execuções com alerta ativo são preservadas. Faça backup antes de aplicar retenção em qualquer ambiente importante.
 
 ## Testes
 
@@ -143,6 +194,8 @@ Instale os extras de desenvolvimento e execute a suíte:
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest
 ```
+
+O extra de desenvolvimento instala `httpx2`: a versão atual do `TestClient` do Starlette é baseada nessa distribuição. Consulte a [documentação de TestClient do Starlette](https://starlette.dev/testclient/) antes de substituir essa dependência.
 
 Os testes cobrem detecção, geração reproduzível, duplicatas, dados ausentes e atrasados, painel, métricas e indisponibilidade do banco. O GitHub Actions executa a suíte em Python 3.11 e 3.12 em cada push e pull request.
 
@@ -161,7 +214,7 @@ pyproject.toml         dependências e configuração do projeto
 
 ## Limites conhecidos
 
-- Os dados são sintéticos e os limites são exemplos didáticos.
-- A aplicação não possui autenticação e foi preparada para execução local e demonstração.
+- Os cenários operacionais do simulador são sintéticos; o benchmark SMAP/MSL é opcional e requer baixar os dados públicos separadamente.
+- A autenticação por chave compartilhada é opcional e adequada apenas para proteção básica; implantação pública exige TLS, gestão de segredos e controle de acesso mais completo.
 - O detector experimental pode produzir falsos positivos ou perder falhas; seus resultados devem ser interpretados junto com a configuração do experimento.
 - O projeto não é software de voo nem sistema de segurança.

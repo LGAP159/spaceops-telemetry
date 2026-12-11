@@ -20,6 +20,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://spaceops:spaceops@db:5432/spaceops
       LOG_LEVEL: INFO
+      SPACEOPS_API_KEY: ${SPACEOPS_API_KEY:-}
     ports:
       - "8000:8000"
     depends_on:

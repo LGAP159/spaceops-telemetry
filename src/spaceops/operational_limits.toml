@@ -1,0 +1,42 @@
+# Valores ilustrativos do simulador. Não são envelopes aprovados para voo.
+
+[defaults.temperature_c]
+lower = -20.0
+upper = 75.0
+unit = "degC"
+
+[defaults.voltage_v]
+lower = 6.0
+upper = 8.5
+unit = "V"
+
+[defaults.battery_soc_pct]
+lower = 20.0
+upper = 100.0
+unit = "%"
+
+[defaults.angular_rate_deg_s]
+lower = -10.0
+upper = 10.0
+unit = "deg/s"
+
+[defaults.comm_signal_dbm]
+lower = -120.0
+upper = -35.0
+unit = "dBm"
+
+[overrides."THERMAL"."OBC"."safe_mode".temperature_c]
+lower = -20.0
+upper = 65.0
+
+[overrides."THERMAL"."OBC"."high_power".temperature_c]
+lower = -20.0
+upper = 82.0
+
+[overrides."EPS"."PDU"."safe_mode".voltage_v]
+lower = 6.4
+upper = 8.5
+
+[overrides."EPS"."PDU"."high_power".voltage_v]
+lower = 5.8
+upper = 8.5
