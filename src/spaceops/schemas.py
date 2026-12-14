@@ -12,7 +12,7 @@ class ReadingInput(BaseModel):
     subsystem: str = Field(min_length=1, max_length=80)
     component: str = Field(min_length=1, max_length=100)
     metric: str = Field(min_length=1, max_length=100)
-    value: float | None = None
+    value: float | None = Field(default=None, allow_inf_nan=False)
     unit: str = Field(min_length=1, max_length=32)
     is_injected_fault: bool = False
     is_anomaly: bool | None = None
@@ -32,8 +32,33 @@ class ReadingInput(BaseModel):
 
 
 class TelemetryBatch(BaseModel):
-    # A 500-step simulation emits five subsystem measurements per step.
-    readings: list[ReadingInput] = Field(min_length=1, max_length=2500)
+    # A 500-step simulation emits seven subsystem measurements per step.
+    readings: list[ReadingInput] = Field(min_length=1, max_length=3500)
+
+
+class DetectorCalibrationRequest(BaseModel):
+    """Operator-selected nominal time window used to freeze detector limits."""
+
+    spacecraft_id: str = Field(min_length=1, max_length=80)
+    subsystem: str = Field(min_length=1, max_length=80)
+    component: str = Field(min_length=1, max_length=100)
+    metric: str = Field(min_length=1, max_length=100)
+    operating_mode: str = Field(default="nominal", min_length=1, max_length=80)
+    data_origin: Literal["synthetic", "public_dataset", "operational", "unknown"] = "unknown"
+    source_dataset: str | None = Field(default=None, max_length=100)
+    source_channel: str | None = Field(default=None, max_length=80)
+    simulation_run_id: str | None = Field(default=None, max_length=36)
+    start: datetime
+    end: datetime
+    min_samples: int = Field(default=10, ge=10, le=10000)
+    replace: bool = False
+
+    @field_validator("start", "end")
+    @classmethod
+    def calibration_times_must_have_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("start e end precisam incluir fuso horário")
+        return value
 
 
 class ReadingOutput(ReadingInput):

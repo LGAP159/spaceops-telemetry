@@ -118,3 +118,40 @@ class SimulationRun(Base):
     f1: Mapped[float | None] = mapped_column(Float, nullable=True)
     false_alarm_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     detection_latency_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class DetectorBaseline(Base):
+    """Frozen nominal calibration for one detector stream/context."""
+
+    __tablename__ = "detector_baselines"
+
+    baseline_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    spacecraft_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    subsystem: Mapped[str] = mapped_column(String(80), nullable=False)
+    component: Mapped[str] = mapped_column(String(100), nullable=False)
+    metric: Mapped[str] = mapped_column(String(100), nullable=False)
+    operating_mode: Mapped[str] = mapped_column(String(80), nullable=False)
+    data_origin: Mapped[str] = mapped_column(String(30), nullable=False)
+    source_dataset: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_channel: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    simulation_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    center: Mapped[float] = mapped_column(Float, nullable=False)
+    sigma: Mapped[float] = mapped_column(Float, nullable=False)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    training_start_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    training_end_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    calibrated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
+
+
+class DetectorMonitorState(Base):
+    """Incremental EWMA/CUSUM state; separate from the immutable baseline."""
+
+    __tablename__ = "detector_monitor_states"
+
+    baseline_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ewma: Mapped[float] = mapped_column(Float, nullable=False)
+    cusum_positive: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    cusum_negative: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    observations: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_timestamp: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)

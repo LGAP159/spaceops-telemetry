@@ -20,6 +20,7 @@ DATASET_NAME = "NASA SMAP/MSL Telemanom"
 class TelemanomChannel:
     spacecraft: str
     channel_id: str
+    feature_index: int
     training: list[ReadingInput]
     test: list[ReadingInput]
     anomaly_sequences: list[tuple[int, int]]
@@ -35,20 +36,25 @@ def _resolve_data_root(data_root: Path) -> Path:
     raise FileNotFoundError("Esperava pastas train/ e test/ no diretório do Telemanom ou em data/.")
 
 
-def _values(path: Path) -> np.ndarray:
+def _values(path: Path, feature_index: int = 0) -> np.ndarray:
     values = np.load(path, allow_pickle=False)
     if values.ndim == 1:
+        if feature_index != 0:
+            raise ValueError(f"{path} possui um único recurso; feature-index precisa ser 0.")
         return values.astype(float)
     if values.ndim != 2 or values.shape[1] < 1:
         raise ValueError(f"Formato inválido para {path}: esperado (passos, features).")
-    return values[:, 0].astype(float)
+    if feature_index < 0 or feature_index >= values.shape[1]:
+        raise ValueError(f"feature-index {feature_index} fora do intervalo 0..{values.shape[1] - 1} em {path}.")
+    return values[:, feature_index].astype(float)
 
 
-def load_channel(data_root: Path, channel_id: str) -> TelemanomChannel:
-    """Read the first telemetry feature and inclusive test anomaly intervals.
+def load_channel(data_root: Path, channel_id: str, feature_index: int = 0) -> TelemanomChannel:
+    """Read one selected feature and inclusive test anomaly intervals.
 
     Telemanom timestamps are anonymized, so the adapter creates a relative
-    one-second UTC index solely to maintain ordered time-series semantics.
+    one-second UTC index solely to maintain ordered time-series semantics. The
+    selected feature remains scaled and is never assigned a physical unit.
     """
     root = _resolve_data_root(data_root)
     labels_file = root / "labeled_anomalies.csv"
@@ -64,8 +70,8 @@ def load_channel(data_root: Path, channel_id: str) -> TelemanomChannel:
         raise ValueError(f"Canal {channel_id!r} não encontrado em {labels_file}.")
 
     spacecraft = metadata["spacecraft"].upper()
-    training_values = _values(root / "train" / f"{channel_id}.npy")
-    test_values = _values(root / "test" / f"{channel_id}.npy")
+    training_values = _values(root / "train" / f"{channel_id}.npy", feature_index)
+    test_values = _values(root / "test" / f"{channel_id}.npy", feature_index)
     sequences = ast.literal_eval(metadata.get("anomaly_sequences") or "[]")
     anomaly_sequences = [(int(start), int(end)) for start, end in sequences]
     for start, end in anomaly_sequences:
@@ -87,7 +93,7 @@ def load_channel(data_root: Path, channel_id: str) -> TelemanomChannel:
         "operating_mode": "unknown",
         "data_origin": "public_dataset",
         "source_dataset": DATASET_NAME,
-        "source_channel": channel_id,
+        "source_channel": f"{channel_id}:feature-{feature_index}",
     }
     training = [
         ReadingInput(timestamp=train_start + timedelta(seconds=index), value=float(value) if np.isfinite(value) else None, is_anomaly=False, **common)
@@ -100,4 +106,4 @@ def load_channel(data_root: Path, channel_id: str) -> TelemanomChannel:
         ReadingInput(timestamp=test_start + timedelta(seconds=index), value=float(value) if np.isfinite(value) else None, is_anomaly=bool(labels[index]), **common)
         for index, value in enumerate(test_values)
     ]
-    return TelemanomChannel(spacecraft, channel_id, training, test, anomaly_sequences)
+    return TelemanomChannel(spacecraft, channel_id, feature_index, training, test, anomaly_sequences)

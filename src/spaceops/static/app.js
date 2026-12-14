@@ -5,6 +5,8 @@ const metricMeta = {
   comm_signal_dbm: { label: "Sinal COMMS", unit: "dBm", threshold: -120, bound: "lower", subsystem: "COMMS", component: "RADIO" },
   battery_soc_pct: { label: "Carga da bateria", unit: "%", threshold: 20, bound: "lower", subsystem: "EPS", component: "BATTERY" },
   angular_rate_deg_s: { label: "Velocidade angular", unit: "°/s", threshold: 10, bound: "upper", subsystem: "ADCS", component: "IMU" },
+  electrical_load_w: { label: "Carga elétrica", unit: "W", threshold: 10, bound: "upper", subsystem: "EPS", component: "PDU" },
+  solar_generation_w: { label: "Geração solar", unit: "W", threshold: 6, bound: "upper", subsystem: "EPS", component: "SOLAR_ARRAY" },
 };
 let toastTimer;
 let activeReplay = null;
@@ -206,7 +208,7 @@ const scenarioLabels = {
 };
 const componentMetrics = {
   OBC: "temperature_c", PDU: "voltage_v", BATTERY: "battery_soc_pct",
-  IMU: "angular_rate_deg_s", RADIO: "comm_signal_dbm",
+  IMU: "angular_rate_deg_s", RADIO: "comm_signal_dbm", SOLAR_ARRAY: "solar_generation_w",
 };
 
 async function refreshReplayRuns(preferredRunId = null) {
@@ -301,7 +303,7 @@ function renderReplayFrame(index) {
     }
   }
 
-  for (const module of document.querySelectorAll(".sat-module[data-component]")) {
+  for (const module of document.querySelectorAll("#satellite-model [data-component]")) {
     const component = module.dataset.component;
     const metric = componentMetrics[component];
     const reading = frame.readings.find((item) => item.component === component && item.metric === metric);

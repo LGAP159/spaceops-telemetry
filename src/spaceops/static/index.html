@@ -66,7 +66,7 @@
           </article>
 
           <article class="panel chart-panel">
-            <div class="panel-heading chart-heading"><div><p class="eyebrow">SINAIS DE BORDO</p><h2>Telemetria</h2></div><label class="metric-select"><span>MÉTRICA</span><select id="metric-select"><option value="temperature_c">Temperatura OBC</option><option value="voltage_v">Tensão PDU</option><option value="comm_signal_dbm">Sinal COMMS</option><option value="battery_soc_pct">Carga da bateria</option><option value="angular_rate_deg_s">Velocidade angular</option></select></label></div>
+            <div class="panel-heading chart-heading"><div><p class="eyebrow">SINAIS DE BORDO</p><h2>Telemetria</h2></div><label class="metric-select"><span>MÉTRICA</span><select id="metric-select"><option value="temperature_c">Temperatura OBC</option><option value="voltage_v">Tensão PDU</option><option value="comm_signal_dbm">Sinal COMMS</option><option value="battery_soc_pct">Carga da bateria</option><option value="angular_rate_deg_s">Velocidade angular</option><option value="electrical_load_w">Carga elétrica</option><option value="solar_generation_w">Geração solar</option></select></label></div>
             <div class="chart-meta"><span id="metric-latest">Sem dados ainda</span><span id="metric-unit">—</span></div>
             <div class="chart-wrap"><svg id="telemetry-chart" viewBox="0 0 900 300" role="img" aria-label="Gráfico de telemetria"><text x="450" y="150" text-anchor="middle" class="chart-empty">Inicie uma simulação para ver a telemetria</text></svg></div>
             <div class="chart-legend"><span><i class="legend-line"></i> Leitura</span><span><i class="legend-dash"></i> Limite de alerta</span><span id="chart-range">Aguardando amostras</span></div>
@@ -95,7 +95,7 @@
               <div id="satellite-model" class="satellite-model">
                 <div class="satellite-inner">
                   <div class="solar-wing solar-left"><span>ARRAY A</span></div>
-                  <div class="solar-wing solar-right"><span>ARRAY B</span></div>
+                  <div class="solar-wing solar-right" data-component="SOLAR_ARRAY"><span>ARRAY B</span><small class="module-value">—</small><em class="module-state">SEM DADOS</em></div>
                   <div class="antenna"><i></i><b></b></div>
                   <div class="satellite-core">
                     <div class="cube-face cube-front">
@@ -138,7 +138,7 @@
           <p class="score-note">Os indicadores comparam as detecções com os rótulos conhecidos do simulador. Eles não representam desempenho em telemetria real.</p>
         </section>
 
-        <footer><span>SPACEOPS TELEMETRY PIPELINE <b>·</b> MVP DE PESQUISA</span><span>REGRAS + MAD <b>·</b> POSTGRESQL / SQLITE</span></footer>
+        <footer><span>SPACEOPS TELEMETRY PIPELINE <b>·</b> MVP DE PESQUISA</span><span>REGRAS + MAD + EWMA/CUSUM <b>·</b> POSTGRESQL / SQLITE</span></footer>
       </main>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

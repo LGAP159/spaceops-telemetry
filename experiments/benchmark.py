@@ -8,13 +8,21 @@ Run after installing the optional dependencies:
 import argparse
 import csv
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
 from statistics import mean, median, pstdev
 from typing import Iterable
 
-from spaceops.detection import get_operational_limits, statistical_findings
+from spaceops.detection import (
+    CONTROL_CHART_STABLE_METRICS,
+    MIN_CALIBRATION_SAMPLES,
+    ControlChartState,
+    baseline_key_for,
+    control_chart_step,
+    estimate_baseline,
+    get_operational_limits,
+)
 from spaceops.schemas import ReadingInput
 from spaceops.simulator import generate_readings
 
@@ -28,12 +36,31 @@ def rule_predictions(
     include_robust_rules: bool,
     include_control_charts: bool = False,
     initial_readings: list[ReadingInput] | None = None,
+    calibration_readings: list[ReadingInput] | None = None,
+    control_chart_metrics: set[str] | frozenset[str] | None = None,
 ) -> list[bool]:
-    """Mirror the service rules without a database for offline evaluation."""
+    """Mirror service rules with a frozen training segment and sequential state."""
     histories: dict[tuple[str, str, str], list[float]] = defaultdict(list)
     for initial in initial_readings or []:
         if initial.value is not None:
             histories[(initial.spacecraft_id, initial.component, initial.metric)].append(float(initial.value))
+
+    calibration_groups: dict[str, list[ReadingInput]] = defaultdict(list)
+    calibration_source = calibration_readings if calibration_readings is not None else initial_readings
+    for sample in sorted(calibration_source or [], key=lambda item: item.timestamp):
+        if sample.value is None or sample.is_injected_fault or sample.is_anomaly is True:
+            continue
+        calibration_groups[baseline_key_for(sample)].append(sample)
+    baselines: dict[str, tuple[float, float, datetime]] = {}
+    for key, samples in calibration_groups.items():
+        if len(samples) < MIN_CALIBRATION_SAMPLES:
+            continue
+        center, sigma, _ = estimate_baseline(
+            (float(sample.value) for sample in samples), samples[0].metric
+        )
+        baselines[key] = (center, sigma, samples[-1].timestamp)
+
+    chart_states: dict[str, ControlChartState] = {}
     predictions: list[bool] = []
     for reading in readings:
         value = reading.value
@@ -54,8 +81,21 @@ def rule_predictions(
                 center = median(robust_window)
                 mad = median(abs(old - center) for old in robust_window)
                 anomalous = mad > 0 and abs(value - center) > 6 * 1.4826 * mad
-        if value is not None and not anomalous and include_control_charts:
-            anomalous = bool(statistical_findings(window, float(value), reading.metric))
+        if (
+            value is not None
+            and include_control_charts
+            and (control_chart_metrics is None or reading.metric in control_chart_metrics)
+        ):
+            key = baseline_key_for(reading)
+            baseline = baselines.get(key)
+            if baseline is not None and reading.timestamp > baseline[2]:
+                state, findings = control_chart_step(
+                    baseline[0], baseline[1], float(value), reading.metric,
+                    chart_states.get(key),
+                )
+                chart_states[key] = state
+                if not anomalous and findings:
+                    anomalous = True
         predictions.append(anomalous)
         if value is not None:
             prior.append(value)
@@ -235,10 +275,23 @@ def run_benchmark(
     models = train_isolation_forests(
         training_seeds,
         validation_seeds,
-        count=max(count, 180),
+        count=count,
         random_state=training_seeds[0],
         validation_false_alarm_budget=validation_false_alarm_budget,
     )
+    calibration_readings: list[ReadingInput] = []
+    calibration_start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    calibration_count = count
+    for seed_index, seed in enumerate(validation_seeds):
+        nominal = generate_readings("normal", count=calibration_count, seed=seed)
+        calibration_readings.extend(
+            sample.model_copy(update={
+                "timestamp": calibration_start + timedelta(
+                    seconds=seed_index * (calibration_count + 1) + reading_index // 7
+                )
+            })
+            for reading_index, sample in enumerate(nominal)
+        )
     results = []
     for scenario in SCENARIOS:
         for seed in seeds:
@@ -246,7 +299,11 @@ def run_benchmark(
             detector_predictions = {
                 "hard_limits": rule_predictions(readings, include_robust_rules=False),
                 "robust_rules_mad": rule_predictions(readings, include_robust_rules=True),
-                "ewma_cusum": rule_predictions(readings, include_robust_rules=True, include_control_charts=True),
+                "ewma_cusum": rule_predictions(
+                    readings, include_robust_rules=True, include_control_charts=True,
+                    calibration_readings=calibration_readings,
+                    control_chart_metrics=CONTROL_CHART_STABLE_METRICS,
+                ),
                 "isolation_forest": isolation_forest_predictions(readings, models),
             }
             for method, predictions in detector_predictions.items():
@@ -355,7 +412,7 @@ def main() -> None:
     print_summary(summary)
     print("\nComparações pareadas de F1; IC95% que exclui zero indica diferença no bootstrap:")
     for row in comparisons:
-        print(f"{row['scenario']},{row['method']},ΔF1={row['mean_f1_delta']:.3f},IC95%=[{row['ci95_low']:.3f},{row['ci95_high']:.3f}],exclui_zero={row['ci_excludes_zero']}")
+            print(f"{row['scenario']},{row['method']},delta_F1={row['mean_f1_delta']:.3f},IC95%=[{row['ci95_low']:.3f},{row['ci95_high']:.3f}],exclui_zero={row['ci_excludes_zero']}")
     print(f"\nCSV por execução: {args.output.resolve()}")
     print(f"CSV de resumo: {args.summary_output.resolve()}")
     print(f"CSV de comparações: {args.comparison_output.resolve()}")

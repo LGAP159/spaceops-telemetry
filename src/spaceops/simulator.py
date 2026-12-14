@@ -31,6 +31,8 @@ def generate_readings(
             "battery_soc_pct": state.battery_soc_pct,
             "angular_rate_deg_s": state.angular_rate_deg_s,
             "comm_signal_dbm": state.comm_signal_dbm,
+            "electrical_load_w": state.electrical_load_w,
+            "solar_generation_w": state.solar_generation_w,
         }
 
         # Faults perturb the evolving subsystem state, rather than replacing the
@@ -51,13 +53,23 @@ def generate_readings(
             ("EPS", "BATTERY", "battery_soc_pct", "%"),
             ("ADCS", "IMU", "angular_rate_deg_s", "deg/s"),
             ("COMMS", "RADIO", "comm_signal_dbm", "dBm"),
+            ("EPS", "PDU", "electrical_load_w", "W"),
+            ("EPS", "SOLAR_ARRAY", "solar_generation_w", "W"),
         )
+        nominal_electrical_load_w = 4.42 + {"nominal": 0.0, "safe_mode": -0.8, "high_power": 1.2}.get(operating_mode, 0.0)
         for subsystem, component, metric, unit in specs:
             injected = fault_active and (
                 (scenario in {"overheating", "sensor_stuck"} and metric == "temperature_c")
                 or (scenario in {"voltage_drop", "gradual_degradation"} and metric == "voltage_v")
                 or (scenario == "comm_loss" and metric == "comm_signal_dbm")
             )
+            propagated_symptom = (
+                fault_active
+                and scenario == "overheating"
+                and metric == "electrical_load_w"
+                and values[metric] > nominal_electrical_load_w + 0.12
+            )
+            labeled_anomaly = injected or propagated_symptom
             readings.append(
                 ReadingInput(
                     timestamp=start + timedelta(seconds=step),
@@ -68,8 +80,8 @@ def generate_readings(
                     value=values[metric],
                     unit=unit,
                     is_injected_fault=injected,
-                    is_anomaly=injected,
-                    scenario=scenario if injected else None,
+                    is_anomaly=labeled_anomaly,
+                    scenario=scenario if labeled_anomaly else None,
                     operating_mode=operating_mode,
                     data_origin="synthetic",
                 )

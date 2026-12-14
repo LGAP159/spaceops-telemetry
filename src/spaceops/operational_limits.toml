@@ -25,6 +25,16 @@ lower = -120.0
 upper = -35.0
 unit = "dBm"
 
+[defaults.electrical_load_w]
+lower = 0.0
+upper = 10.0
+unit = "W"
+
+[defaults.solar_generation_w]
+lower = 0.0
+upper = 6.0
+unit = "W"
+
 [overrides."THERMAL"."OBC"."safe_mode".temperature_c]
 lower = -20.0
 upper = 65.0

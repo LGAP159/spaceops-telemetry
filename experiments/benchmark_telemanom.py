@@ -25,12 +25,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark de canal público NASA SMAP/MSL Telemanom.")
     parser.add_argument("--data-root", type=Path, required=True, help="Pasta com train/, test/ e labeled_anomalies.csv.")
     parser.add_argument("--channel", required=True, help="ID de canal presente no dataset, por exemplo S-1 ou P-1.")
+    parser.add_argument("--feature-index", type=int, default=0, help="Coluna do array .npy a avaliar (padrão: 0).")
     parser.add_argument("--validation-false-alarm-budget", type=float, default=0.01)
     parser.add_argument("--output", type=Path, default=Path("reports/telemanom_results.csv"))
     args = parser.parse_args()
     if not 0.0 < args.validation_false_alarm_budget < 0.5:
         raise ValueError("O orçamento de falsos alarmes deve estar entre 0 e 0,5.")
-    channel = load_channel(args.data_root, args.channel)
+    channel = load_channel(args.data_root, args.channel, args.feature_index)
 
     split = int(len(channel.training) * 0.8)
     training = channel.training[:split]
@@ -42,12 +43,15 @@ def main() -> None:
         validation_false_alarm_budget=args.validation_false_alarm_budget,
     )
     predictions = {
-        "robust_rules_mad": rule_predictions(channel.test, include_robust_rules=True, initial_readings=channel.training),
-        "ewma_cusum": rule_predictions(channel.test, include_robust_rules=True, include_control_charts=True, initial_readings=channel.training),
+        "robust_rules_mad": rule_predictions(channel.test, include_robust_rules=True, initial_readings=training),
+        "ewma_cusum": rule_predictions(
+            channel.test, include_robust_rules=True, include_control_charts=True,
+            initial_readings=training, calibration_readings=validation,
+        ),
         "isolation_forest": isolation_forest_predictions(channel.test, models, initial_readings=channel.training),
     }
     output_rows = []
-    print(f"dataset={channel.spacecraft} channel={channel.channel_id} origin=public_dataset")
+    print(f"dataset={channel.spacecraft} channel={channel.channel_id} feature_index={channel.feature_index} origin=public_dataset")
     print(f"train_steps={len(training)} validation_steps={len(validation)} test_steps={len(channel.test)} events={len(channel.anomaly_sequences)}")
     print("method,precision,recall,F1,event_recall,false_alarms_per_stream_hour,latency_seconds")
     for method, predicted in predictions.items():
@@ -56,6 +60,7 @@ def main() -> None:
             "dataset": "NASA SMAP/MSL Telemanom",
             "spacecraft": channel.spacecraft,
             "channel": channel.channel_id,
+            "feature_index": channel.feature_index,
             "method": method,
             "origin": "public_dataset",
             "train_steps": len(training),

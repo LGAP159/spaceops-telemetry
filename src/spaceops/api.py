@@ -14,10 +14,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from spaceops.database import get_session, initialize_database
-from spaceops.detection import detect, get_operational_limits, get_operational_limits_document, record_finding, resolve_component_alerts
-from spaceops.models import Alert, SimulationRun, TelemetryReading
+from spaceops.detection import CONTROL_CHART_STABLE_METRICS, baseline_key_for, calibrate_baseline, detect, get_operational_limits, get_operational_limits_document, record_finding, resolve_component_alerts
+from spaceops.models import Alert, DetectorBaseline, DetectorMonitorState, SimulationRun, TelemetryReading
 from spaceops.schemas import (
     AlertOutput,
+    DetectorCalibrationRequest,
     ReadingOutput,
     SimulationRequest,
     SimulationResponse,
@@ -169,6 +170,7 @@ def metrics(session: Session = Depends(get_session)):
         "detector_findings_total": detector_findings_total,
         "telemetry_readings_total": session.scalar(select(func.count()).select_from(TelemetryReading)) or 0,
         "active_alerts": session.scalar(select(func.count()).select_from(Alert).where(Alert.status == "active")) or 0,
+        "detector_baselines_total": session.scalar(select(func.count()).select_from(DetectorBaseline)) or 0,
     }
 
 
@@ -203,6 +205,9 @@ def prometheus_metrics(session: Session = Depends(get_session)):
         "# HELP spaceops_alerts_active Alertas ativos no banco.",
         "# TYPE spaceops_alerts_active gauge",
         f"spaceops_alerts_active {values['active_alerts']}",
+        "# HELP spaceops_detector_baselines_total Baselines fixas calibradas para os detectores.",
+        "# TYPE spaceops_detector_baselines_total gauge",
+        f"spaceops_detector_baselines_total {values['detector_baselines_total']}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -294,11 +299,95 @@ def operational_limits(operating_mode: str = Query(default="nominal", min_length
         "battery_soc_pct": ("EPS", "BATTERY"),
         "angular_rate_deg_s": ("ADCS", "IMU"),
         "comm_signal_dbm": ("COMMS", "RADIO"),
+        "electrical_load_w": ("EPS", "PDU"),
+        "solar_generation_w": ("EPS", "SOLAR_ARRAY"),
     }
     for metric, (subsystem, component) in metric_components.items():
         lower, upper = get_operational_limits(subsystem, component, operating_mode, metric)
         limits[metric] = {"lower": lower, "upper": upper, "unit": document["defaults"].get(metric, {}).get("unit")}
     return {"operating_mode": operating_mode, "limits": limits}
+
+
+def _baseline_payload(baseline: DetectorBaseline, state: DetectorMonitorState | None = None) -> dict:
+    return {
+        "baseline_key": baseline.baseline_key,
+        "spacecraft_id": baseline.spacecraft_id,
+        "subsystem": baseline.subsystem,
+        "component": baseline.component,
+        "metric": baseline.metric,
+        "operating_mode": baseline.operating_mode,
+        "data_origin": baseline.data_origin,
+        "source_dataset": baseline.source_dataset,
+        "source_channel": baseline.source_channel,
+        "simulation_run_id": baseline.simulation_run_id,
+        "center": baseline.center,
+        "sigma": baseline.sigma,
+        "sample_count": baseline.sample_count,
+        "training_start_at": baseline.training_start_at,
+        "training_end_at": baseline.training_end_at,
+        "calibrated_at": baseline.calibrated_at,
+        "monitor_state": None if state is None else {
+            "ewma": state.ewma,
+            "cusum_positive": state.cusum_positive,
+            "cusum_negative": state.cusum_negative,
+            "observations": state.observations,
+            "last_timestamp": state.last_timestamp,
+        },
+    }
+
+
+@app.post("/detectors/calibrate", status_code=201)
+def calibrate_detector(request: DetectorCalibrationRequest, session: Session = Depends(get_session)):
+    if request.end <= request.start:
+        raise HTTPException(status_code=422, detail="end precisa ser posterior a start.")
+    statement = select(TelemetryReading).where(
+        TelemetryReading.spacecraft_id == request.spacecraft_id,
+        TelemetryReading.subsystem == request.subsystem,
+        TelemetryReading.component == request.component,
+        TelemetryReading.metric == request.metric,
+        TelemetryReading.operating_mode == request.operating_mode,
+        TelemetryReading.data_origin == request.data_origin,
+        TelemetryReading.source_dataset == request.source_dataset,
+        TelemetryReading.source_channel == request.source_channel,
+        TelemetryReading.simulation_run_id == request.simulation_run_id,
+        TelemetryReading.timestamp >= request.start,
+        TelemetryReading.timestamp <= request.end,
+        TelemetryReading.value.is_not(None),
+        TelemetryReading.is_injected_fault.is_(False),
+        (TelemetryReading.is_anomaly.is_(False) | TelemetryReading.is_anomaly.is_(None)),
+    ).order_by(TelemetryReading.timestamp, TelemetryReading.id)
+    samples = session.scalars(statement).all()
+    if len(samples) < request.min_samples:
+        raise HTTPException(
+            status_code=422,
+            detail=f"A janela contém {len(samples)} amostras nominais válidas; são necessárias {request.min_samples}.",
+        )
+    try:
+        baseline, changed = calibrate_baseline(session, request, samples, replace=request.replace)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe baseline para este contexto. Envie replace=true para recalibrar e reiniciar o estado sequencial.",
+        )
+    session.commit()
+    state = session.get(DetectorMonitorState, baseline.baseline_key)
+    return _baseline_payload(baseline, state)
+
+
+@app.get("/detectors/baselines")
+def list_detector_baselines(
+    limit: int = Query(default=100, ge=1, le=1000),
+    session: Session = Depends(get_session),
+):
+    baselines = session.scalars(
+        select(DetectorBaseline).order_by(desc(DetectorBaseline.calibrated_at)).limit(limit)
+    ).all()
+    return [
+        _baseline_payload(baseline, session.get(DetectorMonitorState, baseline.baseline_key))
+        for baseline in baselines
+    ]
 
 
 @app.get("/simulations", response_model=list[SimulationRunOutput])
@@ -351,6 +440,16 @@ def run_simulation(request: SimulationRequest, session: Session = Depends(get_se
         )
         session.add(run)
         session.flush()
+        nominal_by_context: dict[str, list] = {}
+        for reading in generated:
+            if reading.value is None or reading.is_injected_fault or reading.is_anomaly is True:
+                continue
+            if reading.metric not in CONTROL_CHART_STABLE_METRICS:
+                continue
+            nominal_by_context.setdefault(baseline_key_for(reading), []).append(reading)
+        for nominal_samples in nominal_by_context.values():
+            if len(nominal_samples) >= 10:
+                calibrate_baseline(session, nominal_samples[0], nominal_samples[:10])
         _, alerts_opened, first_alert_at, confusion, first_fault_alert_at = ingest_batch(session, batch)
         tp = confusion["true_positives"]
         fp = confusion["false_positives"]

@@ -27,5 +27,5 @@ where = ["src"]
 spaceops = ["static/*.html", "static/*.css", "static/*.js", "operational_limits.toml"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = [".", "src"]
 testpaths = ["tests"]

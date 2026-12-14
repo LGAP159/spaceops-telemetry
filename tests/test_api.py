@@ -103,6 +103,14 @@ def test_naive_timestamp_is_rejected(client):
     assert response.status_code == 422
 
 
+def test_non_finite_telemetry_value_is_rejected(client):
+    payload = reading(datetime.now(timezone.utc), "NaN")
+
+    response = client.post("/telemetry", json={"readings": [payload]})
+
+    assert response.status_code == 422
+
+
 def test_dashboard_and_prometheus_metrics_are_served(client):
     page = client.get("/")
     metrics = client.get("/metrics/prometheus")
@@ -119,11 +127,60 @@ def test_simulator_returns_labeled_detection_metrics(client):
 
     assert response.status_code == 200
     result = response.json()
-    assert result["readings_generated"] == 50
+    assert result["readings_generated"] == 70
     assert result["true_positives"] == 7
     assert result["precision"] == 1.0
     assert result["recall"] == 1.0
     assert result["detection_latency_seconds"] == 0.0
+
+
+def test_detector_calibration_endpoint_freezes_baseline_until_explicit_replacement(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    samples = [reading(start + timedelta(seconds=index), 28.0 + index * 0.1) for index in range(10)]
+    assert client.post("/telemetry", json={"readings": samples}).status_code == 201
+    calibration = {
+        "spacecraft_id": "TEST-01", "subsystem": "THERMAL", "component": "OBC",
+        "metric": "temperature_c", "operating_mode": "nominal", "data_origin": "unknown",
+        "start": start.isoformat(), "end": (start + timedelta(seconds=9)).isoformat(),
+        "min_samples": 10,
+    }
+
+    response = client.post("/detectors/calibrate", json=calibration)
+
+    assert response.status_code == 201
+    baseline = response.json()
+    assert baseline["sample_count"] == 10
+    assert baseline["monitor_state"] is None
+
+    shifted = client.post("/telemetry", json={"readings": [reading(start + timedelta(seconds=10), 30.5)]})
+    assert shifted.status_code == 201
+    baseline_state = client.get("/detectors/baselines").json()[0]
+    assert baseline_state["center"] == baseline["center"]
+    assert baseline_state["monitor_state"]["observations"] == 1
+
+    conflict = client.post("/detectors/calibrate", json=calibration)
+    assert conflict.status_code == 409
+    calibration["replace"] = True
+    replaced = client.post("/detectors/calibrate", json=calibration)
+    assert replaced.status_code == 201
+    assert replaced.json()["monitor_state"] is None
+
+
+def test_nominal_simulation_does_not_raise_control_chart_false_alarms(client):
+    response = client.post("/simulator/run", json={"scenario": "normal", "count": 90, "seed": 7})
+
+    assert response.status_code == 200
+    assert response.json()["false_positives"] == 0
+    assert client.get("/alerts?status=active").json() == []
+
+
+def test_overheating_replay_labels_the_coupled_power_symptom(client):
+    response = client.post("/simulator/run", json={"scenario": "overheating", "count": 90, "seed": 7})
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["true_positives"] > 60
+    assert result["false_positives"] == 0
 
 
 def test_health_returns_503_when_database_fails(client):
